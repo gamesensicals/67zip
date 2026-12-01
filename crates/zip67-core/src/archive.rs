@@ -87,11 +87,24 @@ pub trait ArchiveReader: Send {
 
 /// True for errors that only affect one entry of a random-access archive.
 pub fn is_entry_local(err: &Error) -> bool {
-    matches!(
-        err,
-        Error::Checksum(_) | Error::Corrupt(_) | Error::WrongPassword | Error::Unsupported(_) | Error::PasswordRequired | Error::UnsafePath(_) | Error::InvalidInput(_)
-    )
+    match err {
+        Error::Checksum(_) | Error::Corrupt(_) | Error::WrongPassword | Error::Unsupported(_) | Error::PasswordRequired | Error::UnsafePath(_) | Error::InvalidInput(_) => true,
+        // Problems with one entry's name or place on disk: a name too long
+        // or not allowed by the file system, a file where a folder should
+        // be, or the other way round. Skip that entry, not the whole
+        // archive, so a crafted archive can't hide the rest of its files.
+        Error::Io(e) => matches!(e.raw_os_error(), Some(ENOTDIR | EISDIR | EEXIST | ENAMETOOLONG | ELOOP | EILSEQ)),
+        _ => false,
+    }
 }
+
+// Linux error numbers (the same on every architecture 67zip builds for).
+const EEXIST: i32 = 17;
+const ENOTDIR: i32 = 20;
+const EISDIR: i32 = 21;
+const ENAMETOOLONG: i32 = 36;
+const ELOOP: i32 = 40;
+const EILSEQ: i32 = 84;
 
 /// Opens an archive file. Split archives (`.001`, `.part1.7z`, `.z01`,
 /// ...) are joined automatically, from whichever part is given.

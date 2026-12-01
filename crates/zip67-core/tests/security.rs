@@ -204,3 +204,20 @@ fn archive_permissions_respect_the_umask() {
     assert_eq!(mode, 0o777 & !umask, "got {mode:o}");
     assert_eq!(mode & 0o7002, 0, "setuid or world-writable: {mode:o}");
 }
+
+#[test]
+fn one_bad_name_does_not_hide_the_rest() {
+    // A name longer than the file system allows, and a file where a folder
+    // is needed: each skips its own entry, the others are still extracted.
+    let tmp = tempfile::tempdir().unwrap();
+    let z = tmp.path().join("names.zip");
+    let long = format!("{}.txt", "x".repeat(300));
+    let entries: &[(&str, &[u8], u32)] = &[("first.txt", b"1", 0o100644), (&long, b"long", 0o100644), ("x", b"file", 0o100644), ("x/y", b"under a file", 0o100644), ("last.txt", b"2", 0o100644)];
+    fs::write(&z, crafted_zip(entries, false)).unwrap();
+    let dest = tmp.path().join("dest");
+    let rep = extract(&z, &dest).unwrap();
+    assert_eq!(fs::read(dest.join("first.txt")).unwrap(), b"1");
+    assert_eq!(fs::read(dest.join("last.txt")).unwrap(), b"2");
+    assert_eq!(fs::read(dest.join("x")).unwrap(), b"file");
+    assert_eq!(rep.errors.len(), 2, "{rep:?}");
+}
