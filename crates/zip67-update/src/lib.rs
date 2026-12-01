@@ -266,17 +266,30 @@ pub enum Install {
 
 impl Install {
     pub fn detect() -> Install {
-        if std::env::var_os("FLATPAK_ID").is_some() || Path::new("/.flatpak-info").exists() {
+        let flatpak = std::env::var_os("FLATPAK_ID").is_some() || Path::new("/.flatpak-info").exists();
+        let env = |k| std::env::var_os(k).map(PathBuf::from);
+        Self::classify(flatpak, env("APPIMAGE"), env("APPDIR"), std::env::current_exe().ok())
+    }
+
+    /// `APPIMAGE` and `APPDIR` are inherited by every program started from
+    /// an AppImage, so they only count if this very program runs from
+    /// inside the mounted AppImage. Otherwise an update could overwrite
+    /// some other application's AppImage.
+    fn classify(flatpak: bool, appimage: Option<PathBuf>, appdir: Option<PathBuf>, exe: Option<PathBuf>) -> Install {
+        if flatpak {
             return Install::Flatpak;
         }
-        if let Some(p) = std::env::var_os("APPIMAGE").map(PathBuf::from)
-            && p.is_absolute()
-            && p.is_file()
+        if let (Some(image), Some(dir), Some(exe)) = (appimage, appdir, &exe)
+            && image.is_absolute()
+            && dir.is_absolute()
+            && dir.components().count() > 1
+            && exe.starts_with(&dir)
+            && image.is_file()
         {
-            return Install::AppImage(p);
+            return Install::AppImage(image);
         }
-        match std::env::current_exe() {
-            Ok(exe) if exe.starts_with("/usr/bin") || exe.starts_with("/usr/lib") || exe.starts_with("/bin") => Install::Package,
+        match exe {
+            Some(exe) if exe.starts_with("/usr/bin") || exe.starts_with("/usr/lib") || exe.starts_with("/bin") => Install::Package,
             _ => Install::Source,
         }
     }
@@ -573,6 +586,27 @@ mod tests {
             assert_eq!(Version::parse(bad), None, "{bad}");
         }
         assert_eq!(Version::current().to_string(), env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
+    fn appimage_only_from_inside_its_own_mount() {
+        let dir = std::env::temp_dir().join(format!("67zip-ai-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let image = dir.join("Other.AppImage");
+        std::fs::write(&image, b"x").unwrap();
+        let mount = PathBuf::from("/tmp/.mount_67zipAB");
+        let p = |s: &str| Some(PathBuf::from(s));
+        // Started from the AppImage: its program lives under APPDIR.
+        let inside = Install::classify(false, Some(image.clone()), Some(mount.clone()), Some(mount.join("usr/bin/67zip")));
+        assert_eq!(inside, Install::AppImage(image.clone()));
+        // Variables inherited from another AppImage's app: not us.
+        assert_eq!(Install::classify(false, Some(image.clone()), Some(mount.clone()), p("/usr/bin/67zip")), Install::Package);
+        assert_eq!(Install::classify(false, Some(image.clone()), Some(mount), p("/home/me/.local/bin/67zip")), Install::Source);
+        assert_eq!(Install::classify(false, Some(image.clone()), None, p("/tmp/.mount_x/usr/bin/67zip")), Install::Source);
+        // An APPDIR of "/" would contain every program.
+        assert_eq!(Install::classify(false, Some(image.clone()), p("/"), p("/usr/bin/67zip")), Install::Package);
+        assert_eq!(Install::classify(true, Some(image), None, None), Install::Flatpak);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
