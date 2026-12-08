@@ -60,6 +60,9 @@
   lose their execute permission.
 - The RAR, UDF and other parsers were fuzzed; every crash found was fixed
   and kept as a regression test.
+- Password-protected zip files (AES) are always checked against their
+  authentication code. Before, a compressed file whose encrypted data had
+  been changed could be extracted without an error.
 
 ## 0.1.0 — 2026-11-22
 

@@ -221,3 +221,50 @@ fn one_bad_name_does_not_hide_the_rest() {
     assert_eq!(fs::read(dest.join("x")).unwrap(), b"file");
     assert_eq!(rep.errors.len(), 2, "{rep:?}");
 }
+
+/// Changes one byte in the middle of the encrypted data of the first AES
+/// entry (WinZip AES: salt, 2-byte verifier, data, 10-byte code).
+fn tamper_first_aes_entry(zip: &mut [u8]) {
+    let mut at = 0;
+    loop {
+        assert_eq!(&zip[at..at + 4], b"PK\x03\x04", "no encrypted entry found");
+        let u16_at = |o: usize| u16::from_le_bytes([zip[o], zip[o + 1]]) as usize;
+        let u32_at = |o: usize| u32::from_le_bytes([zip[o], zip[o + 1], zip[o + 2], zip[o + 3]]) as usize;
+        let (flags, csize, name, extra) = (u16_at(at + 6), u32_at(at + 18), u16_at(at + 26), u16_at(at + 28));
+        let data = at + 30 + name + extra;
+        if flags & 1 != 0 && csize > 16 + 2 + 10 + 2 {
+            zip[data + 18 + (csize - 28) / 2] ^= 0x20;
+            return;
+        }
+        at = data + csize;
+    }
+}
+
+#[test]
+fn tampered_aes_zip_data_is_detected() {
+    // WinZip AES entries carry an authentication code; any change to the
+    // encrypted data must fail the test and the extraction, for stored and
+    // for compressed entries alike.
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src");
+    fs::create_dir(&src).unwrap();
+    let text: String = (0..4000).map(|i| format!("line {i} of a compressible file\n")).collect();
+    fs::write(src.join("a.txt"), &text).unwrap();
+    for level in [0, 5] {
+        let archive = tmp.path().join(format!("aes-{level}.zip"));
+        let mut o = opts("zip", None, Some("pw"));
+        o.level = level;
+        zip67_core::create::create(&archive, &[src.clone()], &o, &Progress::new()).unwrap();
+        let mut zip = fs::read(&archive).unwrap();
+        tamper_first_aes_entry(&mut zip);
+        fs::write(&archive, &zip).unwrap();
+
+        let mut r = open(&archive, &OpenOptions { password: Some(zip67_core::Password::new("pw")), ..Default::default() }).unwrap();
+        let rep = zip67_core::extract::test(r.as_mut(), &Selection::All, &Progress::new()).unwrap();
+        assert!(rep.errors.iter().any(|(_, e)| e.contains("AES authentication failed")), "level {level}: {:?}", rep.errors);
+
+        let dest = tmp.path().join(format!("out-{level}"));
+        let rep = extract_all(&archive, &dest, Some("pw"));
+        assert!(!rep.errors.is_empty(), "level {level}: tampered data was extracted without an error");
+    }
+}

@@ -2,6 +2,7 @@
 //! "ZipCrypto" (read only, because it is broken and must not be created).
 
 use std::io::{self, Read, Write};
+use std::sync::{Arc, Mutex};
 
 use hmac::{Hmac, KeyInit, Mac};
 use sha1::Sha1;
@@ -99,9 +100,18 @@ fn aes_derive(password: &Password, salt: &[u8], strength: u8) -> Result<(CtrLe, 
 
 /// Decrypts WinZip AES data and verifies its authentication code at the end.
 /// `inner` must be positioned right after salt and verifier.
+///
+/// The code covers every encrypted byte, but a decompressor stops reading
+/// where its stream ends and may never ask for the end of the data. So the
+/// check is not left to the reader: wrap the decoded stream with
+/// [`AesAuthenticator::check`], which reads what is left and verifies the
+/// code when the decoded data ends.
 pub struct AesZipReader<R: Read> {
+    state: Arc<Mutex<AesState<R>>>,
+}
+
+struct AesState<R: Read> {
     inner: Option<crate::io::TakeExact<R>>,
-    tail: Option<R>,
     ctr: CtrLe,
     mac: Option<Hmac<Sha1>>,
 }
@@ -116,11 +126,27 @@ impl<R: Read> AesZipReader<R> {
         if verifier != expect {
             return Err(Error::WrongPassword);
         }
-        Ok(AesZipReader { inner: Some(crate::io::TakeExact::new(raw, data_len)), tail: None, ctr, mac: Some(mac) })
+        let state = AesState { inner: Some(crate::io::TakeExact::new(raw, data_len)), ctr, mac: Some(mac) };
+        Ok(AesZipReader { state: Arc::new(Mutex::new(state)) })
+    }
+
+    /// The handle that checks the authentication code when decoding ends.
+    pub fn authenticator(&self) -> AesAuthenticator<R> {
+        AesAuthenticator(Arc::clone(&self.state))
     }
 }
 
+fn lock<R: Read>(state: &Mutex<AesState<R>>) -> io::Result<std::sync::MutexGuard<'_, AesState<R>>> {
+    state.lock().map_err(|_| io::Error::other("AES decryption state unusable after an earlier failure"))
+}
+
 impl<R: Read> Read for AesZipReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        lock(&self.state)?.read(buf)
+    }
+}
+
+impl<R: Read> AesState<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let Some(inner) = self.inner.as_mut() else { return Ok(0) };
         let n = inner.read(buf)?;
@@ -139,11 +165,45 @@ impl<R: Read> Read for AesZipReader<R> {
         let mut raw = self.inner.take().expect("inner present").into_inner();
         let mut tag = [0u8; 10];
         raw.read_exact(&mut tag)?;
-        self.tail = Some(raw);
         let mac = self.mac.take().expect("mac present");
         mac.verify_truncated_left(&tag)
             .map_err(|_| io::Error::from(Error::corrupt("AES authentication failed (data was modified or damaged)")))?;
         Ok(0)
+    }
+
+    /// Reads (and authenticates) whatever the decoder left, then checks the
+    /// code. Does nothing if that already happened.
+    fn finish(&mut self) -> io::Result<()> {
+        let mut rest = [0u8; 8192];
+        while self.read(&mut rest)? > 0 {}
+        Ok(())
+    }
+}
+
+/// Checks the authentication code of an AES entry once its decoded data
+/// ends; see [`AesZipReader`].
+pub struct AesAuthenticator<R: Read>(Arc<Mutex<AesState<R>>>);
+
+impl<R: Read> AesAuthenticator<R> {
+    pub fn check<D: Read>(self, decoded: D) -> AesAuthCheck<D, R> {
+        AesAuthCheck { decoded, state: Some(self.0) }
+    }
+}
+
+pub struct AesAuthCheck<D, R: Read> {
+    decoded: D,
+    state: Option<Arc<Mutex<AesState<R>>>>,
+}
+
+impl<D: Read, R: Read> Read for AesAuthCheck<D, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.decoded.read(buf)?;
+        if n == 0 && !buf.is_empty() {
+            if let Some(state) = self.state.take() {
+                lock(&state)?.finish()?;
+            }
+        }
+        Ok(n)
     }
 }
 

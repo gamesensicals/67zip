@@ -423,6 +423,7 @@ impl ZipReader {
         let raw = TakeExact::new(src, meta.csize);
 
         let mut method = meta.method;
+        let mut aes_auth = None;
         let decrypted: Box<dyn Read + Send + 'a> = if meta.flags & 1 != 0 {
             if meta.flags & 0x40 != 0 {
                 return Err(Error::unsupported("PKWARE strong encryption"));
@@ -432,7 +433,9 @@ impl ZipReader {
                 method = real;
                 let overhead = aes_salt_len(strength)? as u64 + 2 + 10;
                 let len = meta.csize.checked_sub(overhead).ok_or_else(|| Error::corrupt("AES entry too small"))?;
-                Box::new(AesZipReader::open(raw, pw, strength, len)?)
+                let reader = AesZipReader::open(raw, pw, strength, len)?;
+                aes_auth = Some(reader.authenticator());
+                Box::new(reader)
             } else {
                 let mut raw = raw;
                 let mut hdr = [0u8; 12];
@@ -489,8 +492,14 @@ impl ZipReader {
             M_DEFLATE64 => return Err(Error::unsupported("Deflate64 compression")),
             other => return Err(Error::unsupported(format!("zip compression method {other}"))),
         };
-        let guarded = SizeGuard::new(decoded, Some(meta.usize), limits.max_total_size);
-        Ok(Box::new(CrcCheck::new(guarded, entry.crc32, &entry.path)))
+        let guarded: Box<dyn Read + Send + 'a> = Box::new(SizeGuard::new(decoded, Some(meta.usize), limits.max_total_size));
+        // AES: the authentication code is checked when the decoded data
+        // ends, even if the decompressor didn't read to the very end.
+        let authed: Box<dyn Read + Send + 'a> = match aes_auth {
+            Some(auth) => Box::new(auth.check(guarded)),
+            None => guarded,
+        };
+        Ok(Box::new(CrcCheck::new(authed, entry.crc32, &entry.path)))
     }
 }
 
