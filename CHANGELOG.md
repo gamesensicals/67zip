@@ -63,6 +63,9 @@
 - Password-protected zip files (AES) are always checked against their
   authentication code. Before, a compressed file whose encrypted data had
   been changed could be extracted without an error.
+- The worker sandbox also blocks shared memory, message queues and
+  semaphores (System V and POSIX), which other programs use and Landlock
+  doesn't cover.
 
 ## 0.1.0 — 2026-11-22
 

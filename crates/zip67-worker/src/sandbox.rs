@@ -89,6 +89,26 @@ fn blocked_syscalls() -> Vec<i64> {
         libc::SYS_tkill,
         libc::SYS_rt_sigqueueinfo,
         libc::SYS_rt_tgsigqueueinfo,
+        // Shared memory, message queues and semaphores (System V and POSIX).
+        // Landlock doesn't cover them, and other programs of the same user
+        // use them, X11 for window images for example.
+        libc::SYS_shmget,
+        libc::SYS_shmat,
+        libc::SYS_shmctl,
+        libc::SYS_msgget,
+        libc::SYS_msgsnd,
+        libc::SYS_msgrcv,
+        libc::SYS_msgctl,
+        libc::SYS_semget,
+        libc::SYS_semop,
+        libc::SYS_semtimedop,
+        libc::SYS_semctl,
+        libc::SYS_mq_open,
+        libc::SYS_mq_unlink,
+        libc::SYS_mq_timedsend,
+        libc::SYS_mq_timedreceive,
+        libc::SYS_mq_notify,
+        libc::SYS_mq_getsetattr,
         // Mounts, namespaces, kernel and system state.
         libc::SYS_mount,
         libc::SYS_umount2,
@@ -266,4 +286,25 @@ pub fn selftest(allowed: &std::path::Path) -> (SandboxStatus, Vec<(String, bool)
         checks.push(("signalling itself still works".into(), me.is_ok()));
     }
     (status, checks)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::blocked_syscalls;
+
+    #[test]
+    fn shared_memory_and_message_queues_are_blocked() {
+        let blocked = blocked_syscalls();
+        for (name, nr) in [
+            ("shmget", libc::SYS_shmget),
+            ("shmat", libc::SYS_shmat),
+            ("msgget", libc::SYS_msgget),
+            ("msgsnd", libc::SYS_msgsnd),
+            ("semget", libc::SYS_semget),
+            ("semop", libc::SYS_semop),
+            ("mq_open", libc::SYS_mq_open),
+        ] {
+            assert!(blocked.contains(&nr), "{name} is not blocked");
+        }
+    }
 }
