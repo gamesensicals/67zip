@@ -52,12 +52,12 @@ so this run went deeper on the attack tests and the sandbox.
   | rar             |    218,800 |
   | sevenz          |    100,854 |
   | streams         |     26,483 |
-  | tar             |    running |
-  | udf             |    running |
-  | update_manifest |    running |
-  | zip             |    running |
+  | tar             | 10,683,502 |
+  | udf             |  1,730,433 |
+  | update_manifest | 22,909,655 |
+  | zip             |     96,277 |
 
-  No crashes, hangs or out-of-memory so far.
+  No crashes, hangs or out-of-memory. The zip target ran with the AES fix.
 
 ### Found and fixed
 
