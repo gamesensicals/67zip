@@ -55,14 +55,14 @@ run's fixes.
   |-----------------|-----------:|
   | open_any        |     15,971 |
   | rar             |    294,428 |
-  | sevenz          |    running |
-  | streams         |    running |
-  | tar             |    running |
-  | udf             |    running |
-  | update_manifest |    running |
-  | zip             |    running |
+  | sevenz          |    124,311 |
+  | streams         |     30,804 |
+  | tar             | 12,587,728 |
+  | udf             |  1,753,601 |
+  | update_manifest | 29,509,999 |
+  | zip             |    101,695 |
 
-  No crashes, hangs or out-of-memory so far.
+  No crashes, hangs or out-of-memory. The tar target ran with the fix.
 
 ### Found and fixed (324da97)
 
