@@ -10,6 +10,100 @@ real attack with limits, such as needing a second condition), **Low**
 (hardening, or a nuisance an attacker can cause), **Info** (worth knowing,
 no action needed now).
 
+## 2026-12-15
+
+**Result: 1 crash and 1 silent data loss found and fixed, both Low; nothing
+high severity.** No code had changed since the last check apart from that
+run's fixes.
+
+### Checked
+
+- Workspace tests (114), clippy (two warnings in last week's AES fix
+  fixed; the rest are older style warnings), the sandbox self-test,
+  `#![forbid(unsafe_code)]` in all five crates, overflow checks in release
+  builds.
+- 31 attack archives: last week's 20, plus a symlink loop, hard links to
+  folders (`sub`, `.`, `..`), 3000 nested folders, a zip64 entry that
+  claims 16 EiB, an end record that claims 4 billion entries, 300,000
+  entries (extracted in 6 s; listing fits in 500 MB), a 7z with an
+  absolute path and one with `../../` in a name (hand-made, checksums
+  fixed), a tar holding a 100 GB sparse file, and tar sizes of 2^62 and
+  2^64 − 1024 in base-256. Nothing was written outside the target folder.
+- 840 corrupted copies of the 7z, zip, tar, RAR, ISO and UDF samples, with
+  a new seed and a new mutation (huge base-256 numbers in tar size
+  fields), listed and tested under a 4 GB memory cap: no crash, hang or
+  runaway memory. This run also catches worker crashes ("the worker
+  process stopped unexpectedly"). Last week's run only looked for
+  "panicked", which the worker never prints, so it could not have seen
+  them.
+- The sandbox probe: all 30 escape attempts blocked.
+- The updater: minisign-verify 0.3.2 reads a new signature type
+  (post-quantum SLH-DSA); it is refused for an Ed25519 key like the release
+  key (new test `other_signature_algorithms_are_refused`). The release tool
+  still signs and checks correctly with minisign 0.10.1 (tried with a
+  throwaway key, which it rightly refused as not the release key). Key ID
+  269FF0C6C87BEF0F; a live check against GitHub over TLS.
+- Workflows unchanged. The `stable` and `nightly` branches of
+  `dtolnay/rust-toolchain` moved past our pins; the only change upstream is
+  one line in a version list script (Rust 1.100.1), so the pins still work
+  and need no update. The other pinned actions still match their tags.
+- CLI names like `-rf` and `--help` are stored and extracted as plain
+  files.
+- Fuzzing, 12 minutes per target, two at a time:
+
+  | Target          | Runs       |
+  |-----------------|-----------:|
+  | open_any        |     15,971 |
+  | rar             |    294,428 |
+  | sevenz          |    running |
+  | streams         |    running |
+  | tar             |    running |
+  | udf             |    running |
+  | update_manifest |    running |
+  | zip             |    running |
+
+  No crashes, hangs or out-of-memory so far.
+
+### Found and fixed (324da97)
+
+1. **Low: a crafted tar crashed the worker.** A member size of 2^64 − 1024
+   (tar allows sizes up to 2^88 in base-256) overflowed the stream
+   position; with overflow checks on, the worker stopped with a panic, and
+   67z reported "the worker process stopped unexpectedly". The same size,
+   cast to i64, became a backward seek, which could make the reader parse
+   the same headers again. A size of 2^62 failed with a bare "Invalid
+   argument". Sizes above i64::MAX (no real file is that big) are now
+   refused as damaged, and skips never seek past the end of the file.
+   The worker crash was contained by design: the sandbox held, only that
+   one operation failed. Test: `tar_sizes_past_the_end_are_refused_cleanly`.
+2. **Low: entries could go missing silently.** GNU sparse files, unknown
+   tar entry types and multi-volume continuations were listed but not
+   extracted, and the result still said "Everything is Ok". A 100 GB
+   sparse file with real data at its end was simply missing. These
+   entries are now reported as errors ("not extracted: sparse files are
+   not supported yet"), and device files and FIFOs, which 67zip never
+   creates, are counted as skipped with a warning. Reading sparse files
+   could be added later. Test: `entries_left_out_are_reported`.
+
+### Dependencies (ca495fb)
+
+- 61 updates, including minisign-verify 0.3.2, rustls 0.23.49, aws-lc-rs
+  1.20, ppmd-rust 1.6 and serde 1.0.230 (1.0.229 and owned_ttf_parser
+  0.25.1 were yanked). minisign 0.10.1 changed its key-generation API in a
+  patch release; the tests now ask for Ed25519 explicitly.
+- New: synstructure (MIT), yoke and zerofrom (Unicode-3.0), all
+  permissive.
+- `cargo audit`: no vulnerabilities, nothing yanked; the same 7 notices.
+  This week's malicious crates (bsr58, hesk, basek, pathfold, toxid) and
+  the new ecdsa, s2n-quic and uu_split advisories don't touch 67zip.
+
+### Open
+
+- Unchanged from last week: the inherited file descriptors decision
+  (Low), a separate signing job (recommended), Dependabot for the action
+  pins, merging the branch, tagging `v0.1.1` and the `MINISIGN_*` secrets.
+- Info: reading GNU sparse files (see above).
+
 ## 2026-12-08
 
 **Result: 1 medium issue and 1 sandbox gap found and fixed; dependencies
