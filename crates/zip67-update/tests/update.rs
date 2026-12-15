@@ -17,7 +17,7 @@ struct Keys {
 
 impl Keys {
     fn new() -> Keys {
-        Keys { pair: minisign::KeyPair::generate_unencrypted_keypair().unwrap() }
+        Keys { pair: minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519).unwrap() }
     }
     fn public(&self) -> minisign_verify::PublicKey {
         minisign_verify::PublicKey::decode(&self.pair.pk.to_box().unwrap().into_string()).unwrap()
@@ -227,6 +227,33 @@ fn downloads_never_overwrite() {
 #[ignore]
 fn write_throwaway_secret_key() {
     let out = std::env::var("KEY_OUT").unwrap();
-    let kp = minisign::KeyPair::generate_encrypted_keypair(Some("pw".into())).unwrap();
+    let kp = minisign::KeyPair::generate_encrypted_keypair(minisign::KeyAlgorithm::Ed25519, Some("pw".into())).unwrap();
     std::fs::write(out, kp.sk.to_box(None).unwrap().into_string()).unwrap();
+}
+
+fn base64(data: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in data.chunks(3) {
+        let n = c.iter().enumerate().fold(0u32, |n, (i, &b)| n | (u32::from(b) << (16 - 8 * i)));
+        for i in 0..4 {
+            out.push(if i <= c.len() { A[(n >> (18 - 6 * i)) as usize & 63] as char } else { '=' });
+        }
+    }
+    out
+}
+
+#[test]
+fn other_signature_algorithms_are_refused() {
+    // The release key is Ed25519. A signature of another type (here a
+    // post-quantum SLH-DSA one, which minisign-verify reads since 0.3.2)
+    // must be refused for it, even with the right key ID.
+    let keys = Keys::new();
+    let good = manifest("2.0.0", b"x", "a.AppImage");
+    let mut bin = b"SL".to_vec();
+    bin.extend_from_slice(keys.pair.pk.keynum());
+    bin.extend_from_slice(&[0x42; 7856]);
+    let sig = format!("untrusted comment: x\n{}\ntrusted comment: x\n", base64(&bin));
+    let r = verify_manifest(&good, &sig, &keys.public());
+    assert!(matches!(&r, Err(UpdateError::BadSignature(e)) if e.to_lowercase().contains("algorithm")), "{r:?}");
 }

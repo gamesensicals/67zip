@@ -16,7 +16,7 @@ ureq = { version = "3.6.0", default-features = false, features = ["rustls", "pla
 zip67-core = { version = "0.1.1", path = "../zip67-core" }
 
 [dev-dependencies]
-minisign = "0.10.0"
+minisign = "0.10.1"
 minisign-verify = "0.3.0"
 sha2 = "0.11.1"
 tempfile = "3.27.0"
