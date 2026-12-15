@@ -198,10 +198,11 @@ pub struct AesAuthCheck<D, R: Read> {
 impl<D: Read, R: Read> Read for AesAuthCheck<D, R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let n = self.decoded.read(buf)?;
-        if n == 0 && !buf.is_empty() {
-            if let Some(state) = self.state.take() {
-                lock(&state)?.finish()?;
-            }
+        if n == 0
+            && !buf.is_empty()
+            && let Some(state) = self.state.take()
+        {
+            lock(&state)?.finish()?;
         }
         Ok(n)
     }

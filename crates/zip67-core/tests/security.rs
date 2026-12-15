@@ -254,7 +254,7 @@ fn tampered_aes_zip_data_is_detected() {
         let archive = tmp.path().join(format!("aes-{level}.zip"));
         let mut o = opts("zip", None, Some("pw"));
         o.level = level;
-        zip67_core::create::create(&archive, &[src.clone()], &o, &Progress::new()).unwrap();
+        zip67_core::create::create(&archive, std::slice::from_ref(&src), &o, &Progress::new()).unwrap();
         let mut zip = fs::read(&archive).unwrap();
         tamper_first_aes_entry(&mut zip);
         fs::write(&archive, &zip).unwrap();
