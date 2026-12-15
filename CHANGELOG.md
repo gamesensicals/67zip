@@ -66,6 +66,13 @@
 - The worker sandbox also blocks shared memory, message queues and
   semaphores (System V and POSIX), which other programs use and Landlock
   doesn't cover.
+- Tar: a member size of 2^63 bytes or more is refused as damaged. Such a
+  size used to crash the worker (an overflow check) and could make it seek
+  backwards.
+- Nothing is left out without a word: entries 67zip can't extract (GNU
+  sparse files, unknown tar entry types, parts of multi-volume tars) are
+  reported as errors, and device files and FIFOs, which are never created,
+  are counted as skipped with a warning.
 
 ## 0.1.0 — 2026-11-22
 

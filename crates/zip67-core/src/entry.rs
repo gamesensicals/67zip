@@ -43,6 +43,11 @@ pub struct Entry {
     pub comment: Option<String>,
     /// Solid block number (7z folder), when the format has blocks.
     pub block: Option<u32>,
+    /// Why 67zip can't extract this entry (a GNU sparse file, for
+    /// example). Extraction and testing report it as an error instead of
+    /// leaving it out without a word.
+    #[serde(default)]
+    pub unsupported: Option<String>,
 }
 
 impl Entry {
@@ -64,6 +69,7 @@ impl Entry {
             link_target: None,
             comment: None,
             block: None,
+            unsupported: None,
         }
     }
 

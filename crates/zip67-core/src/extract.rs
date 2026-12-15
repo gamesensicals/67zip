@@ -537,6 +537,7 @@ pub fn extract_to(
     progress.set_total(total);
     progress.set_files_total(selected.len() as u64);
     let unsafe_count = selected.iter().filter(|e| e.unsafe_path).count();
+    let (not_extractable, special) = unextracted(&selected);
     std::fs::create_dir_all(dest)?;
     if let Some(free) = free_space(dest) {
         if total > free {
@@ -555,8 +556,30 @@ pub fn extract_to(
     if unsafe_count > 0 {
         report.warnings.push(format!("{unsafe_count} entries with unsafe paths (absolute or '..') were not extracted"));
     }
+    report.errors.extend(not_extractable.into_iter().map(|(path, why)| (path, format!("not extracted: {why}"))));
+    if special > 0 {
+        report.skipped += special;
+        report.warnings.push(format!("{special} special files (devices, FIFOs, sockets) were not created"));
+    }
     result?;
     Ok(report)
+}
+
+/// Selected entries that extraction leaves out by design: those 67zip
+/// can't extract (path, reason), and the number of device files, FIFOs and
+/// sockets, which are never created. Reported, so nothing goes missing
+/// without a word.
+fn unextracted(selected: &[&Entry]) -> (Vec<(String, String)>, u64) {
+    let mut cannot = Vec::new();
+    let mut special = 0;
+    for e in selected.iter().filter(|e| !e.unsafe_path) {
+        match &e.unsupported {
+            Some(why) => cannot.push((e.path.clone(), why.clone())),
+            None if e.kind == EntryKind::Special => special += 1,
+            None => {}
+        }
+    }
+    (cannot, special)
 }
 
 /// Checks the integrity of the selected entries without writing anything.
@@ -590,9 +613,11 @@ pub fn test(reader: &mut dyn ArchiveReader, selection: &Selection, progress: &Pr
     let matcher = selection.matcher();
     let total: u64 = crate::util::total_size(reader.entries().iter().filter(|e| matcher(e)).map(|e| e.size));
     progress.set_total(total);
+    let (cannot, _) = unextracted(&reader.entries().iter().filter(|e| matcher(e)).collect::<Vec<_>>());
     let mut t = Tester { report: ExtractReport::default() };
     reader.extract(&*matcher, &mut t, progress)?;
     t.report.warnings.extend(reader.info().problems);
+    t.report.errors.extend(cannot.into_iter().map(|(path, why)| (path, format!("can't be tested: {why}"))));
     Ok(t.report)
 }
 

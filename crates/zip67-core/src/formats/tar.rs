@@ -74,6 +74,8 @@ struct Member {
 struct TarStream<'a> {
     r: Box<dyn Read + Send + 'a>,
     seekable: Option<&'a mut dyn ReadSeek>,
+    /// Length of a seekable archive, so skips never seek past its end.
+    len: Option<u64>,
     pos: u64,
     limits: &'a Limits,
     count: u64,
@@ -104,14 +106,22 @@ impl<'a> TarStream<'a> {
             return Ok(());
         }
         if let Some(s) = self.seekable.as_mut() {
-            s.seek(SeekFrom::Current(n as i64))?;
+            // A member that claims to run past the end (a truncated or lying
+            // archive) stops at the end; the next header read ends the list.
+            let here = s.stream_position()?;
+            let to = here.saturating_add(n);
+            let to = match self.len {
+                Some(len) if to > len => len.max(here),
+                _ => to,
+            };
+            s.seek(SeekFrom::Start(to))?;
         } else {
             let copied = io::copy(&mut (&mut self.r).take(n), &mut io::sink())?;
             if copied != n {
                 return Err(Error::corrupt("tar member data is truncated"));
             }
         }
-        self.pos += n;
+        self.pos = self.pos.saturating_add(n);
         Ok(())
     }
 
@@ -124,7 +134,7 @@ impl<'a> TarStream<'a> {
         if n as u64 != size {
             return Err(Error::corrupt("tar extended header truncated"));
         }
-        self.pos += size;
+        self.pos = self.pos.saturating_add(size);
         self.skip(padding(size))?;
         Ok(v)
     }
@@ -147,6 +157,7 @@ impl<'a> TarStream<'a> {
             }
             let typeflag = h[156];
             let size = parse_octal(&h[124..136]).ok_or_else(|| Error::corrupt("bad tar size field"))?;
+            check_member_size(size)?;
             match typeflag {
                 b'L' => {
                     long_name = Some(cstr(&self.read_meta(size)?).to_vec());
@@ -194,7 +205,8 @@ impl<'a> TarStream<'a> {
                     "path" => name_bytes = v.clone(),
                     "linkpath" => link = v.clone(),
                     "size" => {
-                        size = std::str::from_utf8(v).ok().and_then(|s| s.parse().ok()).ok_or_else(|| Error::corrupt("bad PAX size"))?
+                        size = std::str::from_utf8(v).ok().and_then(|s| s.parse().ok()).ok_or_else(|| Error::corrupt("bad PAX size"))?;
+                        check_member_size(size)?;
                     }
                     "mtime" => {
                         if let Some((s, n)) = std::str::from_utf8(v).ok().and_then(parse_pax_time) {
@@ -211,26 +223,40 @@ impl<'a> TarStream<'a> {
             if name.len() > self.limits.max_path_len {
                 return Err(Error::limit("entry name too long"));
             }
+            let mut unsupported = None;
             let mut kind = match typeflag {
                 b'0' | 0 | b'7' => EntryKind::File,
                 b'1' => EntryKind::Hardlink,
                 b'2' => EntryKind::Symlink,
                 b'5' => EntryKind::Dir,
+                // Devices, FIFOs, GNU volume labels and incremental-backup
+                // folder lists: listed, never created.
+                b'3' | b'4' | b'6' | b'V' | b'D' => EntryKind::Special,
                 b'S' => {
                     sparse = true;
                     EntryKind::Special
                 }
-                _ => EntryKind::Special,
+                b'M' => {
+                    unsupported = Some("it continues from the previous part of a multi-volume tar".to_string());
+                    EntryKind::Special
+                }
+                t => {
+                    let shown = if t.is_ascii_graphic() { format!("'{}'", t as char) } else { format!("0x{t:02x}") };
+                    unsupported = Some(format!("unknown tar entry type {shown}"));
+                    EntryKind::Special
+                }
             };
             if kind == EntryKind::File && name.ends_with('/') {
                 kind = EntryKind::Dir;
             }
             if sparse {
                 kind = EntryKind::Special;
+                unsupported = Some("sparse files are not supported yet (GNU tar can extract it)".to_string());
             }
             let (path, unsafe_path) = normalize_path(&name);
             let mut entry = Entry::new(self.count as usize - 1, path, kind);
             entry.unsafe_path = unsafe_path;
+            entry.unsupported = unsupported;
             let data_size = if matches!(kind, EntryKind::Dir | EntryKind::Symlink | EntryKind::Hardlink) { 0 } else { size };
             entry.size = if kind == EntryKind::File { size } else { 0 };
             entry.mtime = mtime;
@@ -244,6 +270,15 @@ impl<'a> TarStream<'a> {
             return Ok(Some(Member { entry, data_size }));
         }
     }
+}
+
+/// No file can be larger than `i64::MAX` bytes; a tar member that claims to
+/// be is damaged or hostile (and would overflow offsets).
+fn check_member_size(size: u64) -> Result<()> {
+    if size > i64::MAX as u64 {
+        return Err(Error::corrupt("tar member size is impossibly large"));
+    }
+    Ok(())
 }
 
 fn padding(size: u64) -> u64 {
@@ -296,7 +331,7 @@ impl TarReader {
         let mut entries = Vec::new();
         {
             src.seek(SeekFrom::Start(0))?;
-            let mut stream = Self::stream(src.as_mut(), compression, &limits)?;
+            let mut stream = Self::stream(src.as_mut(), compression, &limits, size)?;
             while let Some(m) = stream.next()? {
                 stream.skip(m.data_size + padding(m.data_size))?;
                 entries.push(m.entry);
@@ -305,12 +340,12 @@ impl TarReader {
         Ok(TarReader { src, size, compression, entries, limits })
     }
 
-    fn stream<'a>(src: &'a mut dyn ReadSeek, c: Compression, limits: &'a Limits) -> Result<TarStream<'a>> {
+    fn stream<'a>(src: &'a mut dyn ReadSeek, c: Compression, limits: &'a Limits, len: u64) -> Result<TarStream<'a>> {
         if c == Compression::None {
-            return Ok(TarStream { r: Box::new(io::empty()), seekable: Some(src), pos: 0, limits, count: 0 });
+            return Ok(TarStream { r: Box::new(io::empty()), seekable: Some(src), len: Some(len), pos: 0, limits, count: 0 });
         }
         let r = codecs::decoder(c, Box::new(src), limits)?;
-        Ok(TarStream { r, seekable: None, pos: 0, limits, count: 0 })
+        Ok(TarStream { r, seekable: None, len: None, pos: 0, limits, count: 0 })
     }
 }
 
@@ -335,7 +370,7 @@ impl ArchiveReader for TarReader {
     fn extract(&mut self, selected: &dyn Fn(&Entry) -> bool, visitor: &mut dyn EntryVisitor, progress: &Progress) -> Result<()> {
         self.src.seek(SeekFrom::Start(0))?;
         let limits = self.limits.clone();
-        let mut stream = Self::stream(self.src.as_mut(), self.compression, &limits)?;
+        let mut stream = Self::stream(self.src.as_mut(), self.compression, &limits, self.size)?;
         let mut idx = 0usize;
         while let Some(m) = stream.next()? {
             progress.check()?;
@@ -361,7 +396,7 @@ impl ArchiveReader for TarReader {
                     // Whatever the visitor left unread must be skipped.
                     let left = crate::io::drain(&mut p).unwrap_or(0);
                     let _ = left;
-                    stream.pos += m.data_size;
+                    stream.pos = stream.pos.saturating_add(m.data_size);
                     stream.skip(padding(m.data_size))?;
                     match res {
                         Ok(()) => {

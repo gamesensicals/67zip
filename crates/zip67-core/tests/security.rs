@@ -268,3 +268,86 @@ fn tampered_aes_zip_data_is_detected() {
         assert!(!rep.errors.is_empty(), "level {level}: tampered data was extracted without an error");
     }
 }
+
+/// A GNU tar header (no data) with `size` written in base-256.
+fn tar_header(name: &str, size: Option<u128>) -> Vec<u8> {
+    let mut h = vec![0u8; 512];
+    h[..name.len()].copy_from_slice(name.as_bytes());
+    h[100..108].copy_from_slice(b"0000644\0");
+    h[136..148].copy_from_slice(b"00000000000\0");
+    match size {
+        Some(s) => {
+            h[124] = 0x80;
+            h[125..136].copy_from_slice(&s.to_be_bytes()[5..]);
+        }
+        None => h[124..136].copy_from_slice(b"00000000000\0"),
+    }
+    h[156] = b'0';
+    h[257..265].copy_from_slice(b"ustar  \0");
+    h[148..156].fill(b' ');
+    let sum: u32 = h.iter().map(|&b| u32::from(b)).sum();
+    h[148..155].copy_from_slice(format!("{sum:06o}\0").as_bytes());
+    h
+}
+
+#[test]
+fn tar_sizes_past_the_end_are_refused_cleanly() {
+    // Sizes far beyond the file: past what the file system can seek to,
+    // past i64 (which once seeked backwards) and up to u64::MAX. Opening
+    // must fail or stop cleanly, without a panic or a loop.
+    let tmp = tempfile::tempdir().unwrap();
+    for size in [1u128 << 62, 1 << 63, (1 << 64) - 1024, (1 << 64) - 1, 1 << 70] {
+        let mut tar = tar_header("first.txt", None);
+        tar.extend(tar_header("big.bin", Some(size)));
+        tar.extend([0u8; 1024]);
+        let p = tmp.path().join("t.tar");
+        fs::write(&p, &tar).unwrap();
+        let started = std::time::Instant::now();
+        let result = std::panic::catch_unwind(|| open(&p, &OpenOptions::default()).map(|r| r.entries().len()));
+        assert!(result.is_ok(), "size {size:#x}: panicked");
+        assert!(started.elapsed().as_secs() < 5, "size {size:#x}: too slow");
+    }
+}
+
+/// A tar member with the given type flag and data.
+fn tar_member(name: &str, typeflag: u8, data: &[u8]) -> Vec<u8> {
+    let mut h = tar_header(name, None);
+    h[124..136].copy_from_slice(format!("{:011o}\0", data.len()).as_bytes());
+    h[156] = typeflag;
+    h[148..156].fill(b' ');
+    let sum: u32 = h.iter().map(|&b| u32::from(b)).sum();
+    h[148..155].copy_from_slice(format!("{sum:06o}\0").as_bytes());
+    h.extend_from_slice(data);
+    h.resize(h.len().div_ceil(512) * 512, 0);
+    h
+}
+
+#[test]
+fn entries_left_out_are_reported() {
+    // A GNU sparse file (not supported yet), an unknown entry type and a
+    // FIFO: none is created, and none may go missing without a word.
+    let tmp = tempfile::tempdir().unwrap();
+    let mut tar = tar_member("before.txt", b'0', b"1");
+    tar.extend(tar_member("disk.img", b'S', b"sparse data"));
+    tar.extend(tar_member("odd", b'Q', b"?"));
+    tar.extend(tar_member("pipe", b'6', b""));
+    tar.extend(tar_member("after.txt", b'0', b"2"));
+    tar.extend([0u8; 1024]);
+    let p = tmp.path().join("left-out.tar");
+    fs::write(&p, &tar).unwrap();
+
+    let dest = tmp.path().join("out");
+    let rep = extract_all(&p, &dest, None);
+    assert_eq!(fs::read(dest.join("before.txt")).unwrap(), b"1");
+    assert_eq!(fs::read(dest.join("after.txt")).unwrap(), b"2");
+    assert!(!dest.join("disk.img").exists() && !dest.join("pipe").exists() && !dest.join("odd").exists());
+    assert!(rep.errors.iter().any(|(p, e)| p == "disk.img" && e.contains("sparse")), "{rep:?}");
+    assert!(rep.errors.iter().any(|(p, e)| p == "odd" && e.contains("unknown tar entry type 'Q'")), "{rep:?}");
+    assert_eq!(rep.errors.len(), 2, "{rep:?}");
+    assert_eq!(rep.skipped, 1, "{rep:?}");
+    assert!(rep.warnings.iter().any(|w| w.contains("1 special files")), "{rep:?}");
+
+    let mut r = open(&p, &OpenOptions::default()).unwrap();
+    let rep = zip67_core::extract::test(r.as_mut(), &Selection::All, &Progress::new()).unwrap();
+    assert_eq!(rep.errors.len(), 2, "{rep:?}");
+}
