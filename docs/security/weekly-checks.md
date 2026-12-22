@@ -52,16 +52,17 @@ scripts were gone and had to be set up again.
 
   | Target          | Runs       |
   |-----------------|-----------:|
-  | open_any        |    running |
-  | rar             |    running |
-  | sevenz          |    running |
-  | streams         |    running |
-  | tar             |    running |
-  | udf             |    running |
-  | update_manifest |    running |
-  | zip             |    running |
+  | open_any        |     21,214 |
+  | rar             |    278,869 |
+  | sevenz          |    186,916 |
+  | streams         |     39,783 |
+  | tar             |  9,384,910 |
+  | udf             |  1,778,785 |
+  | update_manifest | 21,450,920 |
+  | zip             |     80,780 |
 
-  No crashes, hangs or out-of-memory so far.
+  No crashes, hangs or out-of-memory. The container restarted during the
+  third round; tar, udf, update_manifest and zip were run again in full.
 
 ### Dependencies (fff63c3)
 
