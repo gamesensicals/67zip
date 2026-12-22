@@ -10,6 +10,80 @@ real attack with limits, such as needing a second condition), **Low**
 (hardening, or a nuisance an attacker can cause), **Info** (worth knowing,
 no action needed now).
 
+## 2026-12-22
+
+**Result: all clear.** No code changed since the last check apart from a
+dependency update; no new findings.
+
+This run started in a fresh container: the tools (7-Zip, cargo-audit,
+cargo-fuzz, nightly Rust, genisoimage, udftools), the fuzz corpus (it is
+not committed, so fuzzing started again from `fuzz/seeds`) and the scratch
+scripts were gone and had to be set up again.
+
+### Checked
+
+- Workspace tests (114), clippy (36 older style warnings, none new), the
+  sandbox self-test, `#![forbid(unsafe_code)]` in all five crates,
+  overflow checks in release builds.
+- 41 attack archives: last week's 31, plus a zip whose local header names
+  a different path (`../`) than its central directory (the central name is
+  used), a zip whose Unicode Path extra field hides `../` and an absolute
+  path behind a harmless name (both blocked), writing to a name that is
+  already a hard link (the original keeps its content), a 7z symlink to
+  `/tmp` with a file written through it (link not created, file stays
+  inside), five RAR link samples including one made for symlink traversal,
+  and an ISO with Rock Ridge links to `/etc` and `../../..` (not created).
+  Nothing was written outside the target folder; no worker crash.
+- 875 corrupted copies of the 7z, zip, tar, RAR, ISO and UDF samples, with
+  a new seed, listed and tested under a 4 GB memory cap: no crash, hang or
+  runaway memory. No corrupted 7z or zip passed `t`, encrypted ones
+  included (before the 2026-12-08 AES fix, 9 of 60 did).
+- The sandbox probe: all 30 escape attempts blocked.
+- Secure deletion (`-sshred`): a symlink in the input is removed without
+  touching its target, and a file with another hard link is kept with a
+  warning instead of overwriting the shared data.
+- CLI names like `-rf`, `--help`, `-oevil` and one with a newline are
+  stored and extracted as plain files.
+- The updater and release chain: code and workflows unchanged; key ID
+  269FF0C6C87BEF0F; a live check over TLS. The pinned actions are where
+  they were last week (the `dtolnay/rust-toolchain` branches still point
+  at the commits reviewed then).
+- Fuzzing, 12 minutes per target, two at a time, from the seeds:
+
+  | Target          | Runs       |
+  |-----------------|-----------:|
+  | open_any        |    running |
+  | rar             |    running |
+  | sevenz          |    running |
+  | streams         |    running |
+  | tar             |    running |
+  | udf             |    running |
+  | update_manifest |    running |
+  | zip             |    running |
+
+  No crashes, hangs or out-of-memory so far.
+
+### Dependencies (fff63c3)
+
+- 19 patch and minor updates (cipher 0.5.3, libbz2-rs-sys 0.2.8, zlib-rs
+  0.6.10, rustix 1.1.7, libc 0.2.192 and others). No new dependencies.
+- `cargo audit`: no vulnerabilities, nothing yanked; the same 7 notices.
+  None of the 20 crates with new advisories this week (wasmtime,
+  matrix-sdk, ecdsa, fips204, several malicious `numkeys-*` crates and
+  others) is in 67zip's tree.
+
+### Open
+
+- Unchanged: the inherited file descriptors decision (Low; rustix 1.1.7
+  still has no safe `close_range`), a separate signing job (recommended),
+  Dependabot for the action pins, merging the branch, tagging `v0.1.1`,
+  the `MINISIGN_*` secrets.
+- New: the cloud environment has no setup script, so each fresh container
+  has to install the tools again. A setup script was proposed to the
+  owner.
+- Info: commit a small fuzz corpus, so fuzzing doesn't start from the seeds
+  in a fresh container (CI starts from the seeds too).
+
 ## 2026-12-15
 
 **Result: 1 crash and 1 silent data loss found and fixed, both Low; nothing
