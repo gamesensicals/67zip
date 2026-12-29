@@ -24,6 +24,8 @@ struct Extent {
 
 struct Rec {
     extent: Extent,
+    /// The "." or ".." record every folder starts with.
+    is_dot: bool,
     is_dir: bool,
     multi: bool,
     name: String,
@@ -150,6 +152,7 @@ fn parse_record(r: &[u8], joliet: bool) -> Option<Rec> {
     };
     let mut rec = Rec {
         extent: Extent { lba: u32::from_le_bytes([r[2], r[3], r[4], r[5]]), len: u32::from_le_bytes([r[10], r[11], r[12], r[13]]) },
+        is_dot: name_len == 1 && raw[0] <= 1,
         is_dir: r[25] & 2 != 0,
         multi: r[25] & 0x80 != 0,
         name,
@@ -221,6 +224,7 @@ impl IsoReader {
         let mut extents: Vec<Vec<Extent>> = Vec::new();
         let mut visited = HashSet::new();
         let mut stack = vec![(String::new(), root_rec.extent.clone(), 0usize)];
+        let mut skipped = 0u64;
         while let Some((prefix, ext, depth)) = stack.pop() {
             if depth > 64 {
                 return Err(Error::corrupt("ISO folders nested too deeply"));
@@ -246,11 +250,14 @@ impl IsoReader {
                 }
                 let Some(rec) = parse_record(&data[off..off + len], use_joliet) else { break };
                 off += len;
-                if rec.name.is_empty() && rec.rr_name.is_none() {
-                    continue; // "." and ".."
+                if rec.is_dot {
+                    continue; // the "." and ".." records of every folder
                 }
-                let name = rec.rr_name.clone().unwrap_or_else(|| rec.name.clone());
-                if name == "." || name == ".." || name.contains('/') || name.is_empty() {
+                // A '/' can't be part of a name: keep the entry under a safe
+                // name instead of losing it, as UDF does.
+                let name = rec.rr_name.clone().unwrap_or_else(|| rec.name.clone()).replace(['/', '\0'], "_");
+                if name == "." || name == ".." || name.is_empty() {
+                    skipped += 1;
                     continue;
                 }
                 let path = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
@@ -298,7 +305,11 @@ impl IsoReader {
                 entries.push(e);
             }
         }
-        Ok(IsoReader { src, size, entries, extents, limits, kind, problems: Vec::new() })
+        let mut problems = Vec::new();
+        if skipped > 0 {
+            problems.push(format!("{skipped} ISO 9660 entries with invalid names were skipped"));
+        }
+        Ok(IsoReader { src, size, entries, extents, limits, kind, problems })
     }
 }
 

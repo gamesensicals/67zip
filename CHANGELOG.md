@@ -73,6 +73,9 @@
   sparse files, unknown tar entry types, parts of multi-volume tars) are
   reported as errors, and device files and FIFOs, which are never created,
   are counted as skipped with a warning.
+- ISO 9660: a Rock Ridge or Joliet name with a '/' in it is kept under a
+  safe name ('/' becomes '_', as in UDF) instead of being left out, and
+  names that can't be used are reported.
 
 ## 0.1.0 — 2026-11-22
 
