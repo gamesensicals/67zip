@@ -351,3 +351,29 @@ fn entries_left_out_are_reported() {
     let rep = zip67_core::extract::test(r.as_mut(), &Selection::All, &Progress::new()).unwrap();
     assert_eq!(rep.errors.len(), 2, "{rep:?}");
 }
+
+#[test]
+fn damaged_zip_central_directory_is_reported() {
+    // One bad byte in the first central record (its name length) hides
+    // every later entry. That must be reported, not pass as "Everything is
+    // Ok" with fewer files.
+    let tmp = tempfile::tempdir().unwrap();
+    let entries: &[(&str, &[u8], u32)] = &[("a.txt", b"1", 0o100644), ("b.txt", b"2", 0o100644), ("c.txt", b"3", 0o100644)];
+    let mut zip = crafted_zip(entries, false);
+    let cd = zip.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+    zip[cd + 28] += 0x20; // name length of the first record
+    let p = tmp.path().join("damaged-cd.zip");
+    fs::write(&p, &zip).unwrap();
+    let r = open(&p, &OpenOptions::default()).unwrap();
+    assert!(r.entries().len() < 3);
+    let problems = r.info().problems;
+    assert!(problems.iter().any(|m| m.contains("lists 3 entries")), "{problems:?}");
+    let dest = tmp.path().join("out");
+    let rep = extract(&p, &dest).unwrap();
+    assert!(rep.warnings.iter().any(|m| m.contains("lists 3 entries")), "{rep:?}");
+
+    // An intact zip has no such problem.
+    let p = tmp.path().join("intact.zip");
+    fs::write(&p, crafted_zip(entries, false)).unwrap();
+    assert!(open(&p, &OpenOptions::default()).unwrap().info().problems.is_empty());
+}

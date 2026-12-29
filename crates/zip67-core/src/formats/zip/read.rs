@@ -165,6 +165,8 @@ pub struct ZipReader {
     password: Option<Password>,
     limits: Limits,
     warnings: Vec<String>,
+    /// Damage found while opening, reported with every extraction and test.
+    problems: Vec<String>,
     cd_size: u64,
 }
 
@@ -375,6 +377,17 @@ impl ZipReader {
         }
 
         let comment = if eocd.comment.is_empty() { None } else { Some(decode_name(&eocd.comment)) };
+        // A damaged record ends the central directory early and hides every
+        // entry after it: say so. Some old writers store counts above 65535
+        // without zip64, modulo 65536; those match too.
+        let mut problems = Vec::new();
+        let read = entries.len() as u64;
+        if read != eocd.entries && read % 65536 != eocd.entries {
+            problems.push(format!(
+                "the zip central directory is damaged: it lists {} entries, but only {read} could be read",
+                eocd.entries
+            ));
+        }
         Ok(ZipReader {
             src,
             size,
@@ -385,6 +398,7 @@ impl ZipReader {
             password: opts.password.clone(),
             limits,
             warnings,
+            problems,
             cd_size: eocd.cd_size,
         })
     }
@@ -527,7 +541,7 @@ impl ArchiveReader for ZipReader {
             headers_size: Some(self.cd_size),
             offset: self.base,
             warnings: self.warnings.clone(),
-            problems: Vec::new(),
+            problems: self.problems.clone(),
         }
     }
 

@@ -76,6 +76,9 @@
 - ISO 9660: a Rock Ridge or Joliet name with a '/' in it is kept under a
   safe name ('/' becomes '_', as in UDF) instead of being left out, and
   names that can't be used are reported.
+- Zip: when the central directory is damaged and fewer entries can be
+  read than it lists, every extraction and test says so, instead of
+  quietly showing the rest.
 
 ## 0.1.0 — 2026-11-22
 
