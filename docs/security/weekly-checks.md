@@ -10,6 +10,86 @@ real attack with limits, such as needing a second condition), **Low**
 (hardening, or a nuisance an attacker can cause), **Info** (worth knowing,
 no action needed now).
 
+## 2026-12-29
+
+**Result: 1 dependency advisory and 2 silent-loss issues fixed, all Low;
+nothing high severity.** No code changed since the last check.
+
+### Checked
+
+- Workspace tests (116), clippy (no new warnings), the sandbox self-test,
+  `#![forbid(unsafe_code)]` in all five crates, overflow checks in release
+  builds.
+- 45 attack archives: last week's 41, plus a 7z anti-item (a "delete this
+  file" marker from 7-Zip's update mode) for an existing file and one
+  hand-edited to `../victi.t` (67zip ignores anti-items: nothing is
+  deleted, inside or outside), and ISO images whose Rock Ridge or Joliet
+  name was hand-edited to `../../iso-escape.txt` (finding 3). Nothing was
+  written outside the target folder; no worker crash.
+- 875 corrupted copies of the samples with a new seed, listed and tested
+  under a 4 GB memory cap: no crash, hang or runaway memory. Two copies
+  still passed `t`: one with a damaged zip central directory (finding 2)
+  and one with a changed `method` byte in an AES entry, which the reader
+  rightly ignores (the AES extra field holds the method; the data is
+  authenticated and unchanged). Truncated tars are all reported.
+- The sandbox probe: all 30 escape attempts blocked.
+- The updater and release chain: code and workflows unchanged; key ID
+  269FF0C6C87BEF0F; a live check over TLS; action pins as reviewed on
+  2026-12-15.
+- CLI names like `-rf` and `--help` are extracted as plain files.
+- Fuzzing, 12 minutes per target, two at a time, on last week's corpus:
+
+  | Target          | Runs       |
+  |-----------------|-----------:|
+  | open_any        |    running |
+  | rar             |    running |
+  | sevenz          |    running |
+  | streams         |    running |
+  | tar             |    running |
+  | udf             |    running |
+  | update_manifest |    running |
+  | zip             |    running |
+
+  No crashes, hangs or out-of-memory so far.
+
+### Found and fixed
+
+1. **Low: zbus denial of service, RUSTSEC-2026-0724** (f01f694). A D-Bus
+   message with an unknown header field made zbus stop reading its
+   connection. 67zip only gets zbus through `mundy` (theme and accent
+   colour), so another local program could at most stop 67zip from
+   noticing theme changes. Fixed by zbus 5.19.1.
+2. **Low: a damaged zip central directory hid entries** (026a217). One bad
+   byte in a central record ended the list early, and the extraction or
+   test said "Everything is Ok" for 0 of 10 files. The number of entries
+   read is now compared with the count in the end record, and a mismatch
+   is reported as a warning. Test: `damaged_zip_central_directory_is_reported`.
+3. **Low: ISO names with a '/' were left out silently** (0846ae2). Such a
+   name never escaped, but the file was missing without a word. The '/'
+   now becomes '_' (as in UDF) and unusable names are reported. Test:
+   `names_with_slashes_are_kept_safely`.
+
+### Dependencies (f01f694)
+
+- 34 updates, including zbus 5.19.1, ureq 3.6.1, flate2 1.2.0.
+- **Supply-chain check:** the update added two crates nobody had seen in
+  this tree, `sirocco` and `adler32furious`. They come from flate2 1.2.0,
+  which gained an optional `sirocco` backend (flate2 PR #589). Cargo writes
+  them into `Cargo.lock` because of a weak feature (`sirocco?/std`), but
+  67zip doesn't enable that backend, so they are never built. The
+  published flate2 1.2.0 matches the upstream `v1.2.0` tag commit
+  (276a1738) file for file; both new crates are by `srijs`, the author of
+  the long-standing `adler32` crate.
+- `cargo audit`: no vulnerabilities after the update; the same 7 notices.
+
+### Open
+
+- Unchanged: the inherited file descriptors decision (Low), a separate
+  signing job (recommended), Dependabot for the action pins, merging the
+  branch, tagging `v0.1.1`, the `MINISIGN_*` secrets.
+- The new setup script hasn't run yet (this week used the same container
+  as last week).
+
 ## 2026-12-22
 
 **Result: all clear.** No code changed since the last check apart from a
