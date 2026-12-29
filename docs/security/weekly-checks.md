@@ -41,16 +41,16 @@ nothing high severity.** No code changed since the last check.
 
   | Target          | Runs       |
   |-----------------|-----------:|
-  | open_any        |    running |
-  | rar             |    running |
-  | sevenz          |    running |
-  | streams         |    running |
-  | tar             |    running |
-  | udf             |    running |
-  | update_manifest |    running |
-  | zip             |    running |
+  | open_any        |     15,017 |
+  | rar             |    238,700 |
+  | sevenz          |    112,073 |
+  | streams         |     26,690 |
+  | tar             |  9,787,416 |
+  | udf             |  1,721,377 |
+  | update_manifest | 21,507,133 |
+  | zip             |     74,596 |
 
-  No crashes, hangs or out-of-memory so far.
+  No crashes, hangs or out-of-memory. The zip target ran with the zip fix.
 
 ### Found and fixed
 
